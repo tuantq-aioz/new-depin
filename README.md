@@ -428,6 +428,71 @@ it cannot leak through your shell history or the process list.
 The password that encrypts the printed key armor is prompted for on the terminal; leave it empty to
 skip encryption, or pass `--password-file` to run non-interactively.
 
+## Local console
+
+Each worker can serve a small HTTP API on the machine it runs on, used by the DePIN Worker GUI.
+It reports the node's identity, role, live throughput and what it is working on, reads earnings and
+requests withdrawals.
+On a storage node it also shows disk usage and edits the storage allocation; on a transcode node it
+shows task slots, the measured ffmpeg capability and the task list, and edits the transcode limits.
+It is off by default.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `worker.console.enabled` | `false` | serve the console |
+| `worker.console.address` | `127.0.0.1:7780` for `worker-storage`, `127.0.0.1:7781` for `worker-transcode` | where it listens |
+| `worker.console.public-url` | empty | the URL you reach it at, when that is not its listen address |
+
+```shell
+./worker-storage start --identity-dir ./identity/worker --worker.console.enabled
+curl http://127.0.0.1:7780/api/v0/ping
+```
+
+The interactive API reference is at `http://127.0.0.1:7780/api/v0/docs` (`7781` for a transcode
+node).
+The two default ports differ, so a storage node and a transcode node on one machine can both serve
+their console without extra settings.
+
+> **The console has no authentication.**
+> Anyone who can reach it can read the node's details and request a withdrawal.
+> Keep `worker.console.address` on loopback and never expose it to the network.
+
+### Reaching the console from another machine
+
+To use the console of a remote node, forward it to your own machine rather than opening its port,
+for example with SSH:
+
+```shell
+ssh -N -L 17780:127.0.0.1:7780 <user>@<node-host>
+```
+
+The console is then at `http://localhost:17780/api/v0/docs` on your machine.
+
+Set `worker.console.public-url` to the address you open it at, as `scheme://host[:port]` with no
+path:
+
+```yaml
+worker.console.public-url: http://localhost:17780
+```
+
+or `--worker.console.public-url http://localhost:17780`, or
+`AIOZ_WORKER_CONSOLE_PUBLIC_URL=http://localhost:17780`.
+It does two things:
+
+- The API reference sends its "Try it out" requests to that URL.
+  Left empty, they go to wherever the docs page was loaded from.
+- Requests that change something (a new allocation, a withdrawal) are accepted when they arrive
+  under that host name.
+  Without it the console accepts them only under a loopback name such as `localhost` or
+  `127.0.0.1`, so a local reverse proxy that serves it under its own name, for example
+  `https://node.example.lan`, gets `request host is not this console` until `public-url` is set to
+  `https://node.example.lan`.
+
+`public-url` does not change where the console listens and does not make it safe to expose: it
+still has no authentication.
+A value with a path, such as `http://localhost:17780/ui`, is refused at startup with
+`console: public-url "http://localhost:17780/ui" must be scheme://host[:port] and nothing else`.
+
 ## Automatic updates
 
 `worker-updater` runs alongside a node, polls the AIOZ version control service, and replaces that

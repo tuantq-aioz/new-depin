@@ -8,13 +8,28 @@ The AIOZ DePIN Worker connects your machine to the AIOZ DePIN storage network. I
 pieces of user data, serves them back on demand, and earns rewards for the capacity and bandwidth
 it contributes.
 
-A worker node is made of three programs, all published here:
+A machine can contribute in two ways, each run by its own program:
+
+- **Storage**: `worker-storage` holds encrypted pieces and serves them back, earning for disk space
+  and bandwidth.
+- **Transcode**: `worker-transcode` sells the machine's compute for video transcoding.
+  It holds no pieces.
+
+You can run either one, or both side by side on the same machine.
+Four programs are published here:
 
 | Binary | What it does |
 | --- | --- |
-| `worker` | the node itself; `worker start` runs it |
-| `worker-updater` | optional supervisor that keeps `worker` up to date |
-| `keytool` | mints and manages the node identity and its wallet key |
+| `worker-storage` | a storage node; `worker-storage start` runs it |
+| `worker-transcode` | a transcode node; `worker-transcode start` runs it |
+| `worker-updater` | optional supervisor that keeps one worker up to date |
+| `keytool` | mints and manages a node identity and its wallet key |
+
+Each node, storage or transcode, has an identity of its own.
+A machine running both needs two identities.
+
+> Upgrading from a release that shipped a single `worker` binary?
+> See [Upgrading from the combined worker](#upgrading-from-the-combined-worker).
 
 ## Requirements
 
@@ -29,7 +44,7 @@ directly dialable where the router allows it.
 
 ## Downloads
 
-Each release publishes one archive per platform holding all three programs:
+Each release publishes one archive per platform holding all four programs:
 
 ```
 aioz-depin-worker_<os>_<arch>.zip
@@ -64,18 +79,19 @@ Verify what you downloaded before running it.
 sha256sum -c sha256sums --ignore-missing
 ```
 
-Extract it. The archive is flat, so this drops `worker`, `worker-updater` and `keytool` into
-the current directory.
+Extract it. The archive is flat, so this drops `worker-storage`, `worker-transcode`,
+`worker-updater` and `keytool` into the current directory.
 
 ```shell
 unzip -o aioz-depin-worker_linux_amd64.zip
-chmod +x worker worker-updater keytool
+chmod +x worker-storage worker-transcode worker-updater keytool
 ```
 
 Verify the installation.
 
 ```shell
-./worker version
+./worker-storage version
+./worker-transcode version
 ```
 
 The output should be the version of the AIOZ DePIN Worker.
@@ -94,7 +110,8 @@ Expand-Archive -Path aioz-depin-worker_windows_amd64.zip -DestinationPath .
 Verify the installation.
 
 ```shell
-.\worker.exe version
+.\worker-storage.exe version
+.\worker-transcode.exe version
 ```
 
 ### Verifying the signature
@@ -107,7 +124,11 @@ curl -LO $BASE/sha256sums.sig
 cosign verify-blob --key aioz-release.pub --signature sha256sums.sig sha256sums
 ```
 
-## Setting up a node
+## Setting up a storage node
+
+The steps below set up a storage node with `worker-storage`.
+To offer compute instead, or as well, follow them and then
+[Setting up a transcode node](#setting-up-a-transcode-node).
 
 ### 1. Create the node identity
 
@@ -154,7 +175,7 @@ To print the node ID of an existing identity:
 ```
 
 Pass `--identity-dir` explicitly, as above, and use the same path everywhere. `keytool` and
-`worker` do not default to the same location, so relying on the defaults leaves the node unable to
+the worker programs do not default to the same location, so relying on the defaults leaves the node unable to
 find the identity you just made.
 
 **IMPORTANT NOTE**
@@ -167,7 +188,8 @@ find the identity you just made.
   Adding `--nonce <n>` skips the search and rebuilds it instantly.
   Backing up the whole `./identity/worker` directory works as well.
 - Use a **dedicated key for each node**; **do not reuse** the key from your main wallet, exchange
-  account, or other nodes. Running two nodes from one key **will get them disqualified**. The node
+  account, or other nodes. That includes a storage node and a transcode node on the same machine:
+  each needs its own identity. Running two nodes from one key **will get them disqualified**. The node
   ID is derived from the key, so both machines present the same identity to the network, only one
   of them holds any given piece, and the audits that land on the other one fail. Enough audit
   failures disqualify the node, and **disqualification is permanent** - the node is out for good,
@@ -179,7 +201,7 @@ find the identity you just made.
 ### 2. Write the config
 
 ```shell
-./worker setup --identity-dir ./identity/worker
+./worker-storage setup --identity-dir ./identity/worker
 ```
 
 This creates the configuration directory and writes `config.yaml` into it:
@@ -189,6 +211,9 @@ This creates the configuration directory and writes `config.yaml` into it:
 | Linux | `$XDG_DATA_HOME/aioznode`, or `~/.local/share/aioznode` |
 | macOS | `~/Library/Application Support/Aioznode` |
 | Windows | `%AppData%\Aioznode` |
+
+These are the same directories the combined `worker` used, so an upgraded storage node finds its
+existing configuration and data where they already are.
 
 Both the configuration and the identity directory can be moved with the global `--config-dir` and
 `--identity-dir` flags, which every command accepts.
@@ -247,31 +272,119 @@ worker.trust.sources: /home/aioz/trust.txt
 or at setup time, which writes the same line:
 
 ```shell
-./worker setup --identity-dir ./identity/worker --worker.trust.sources /home/aioz/trust.txt
+./worker-storage setup --identity-dir ./identity/worker --worker.trust.sources /home/aioz/trust.txt
 ```
 
 or through the environment: `AIOZ_WORKER_TRUST_SOURCES=/home/aioz/trust.txt`.
 
 The node re-reads its sources roughly every 6 hours, so a coordinator added to the file is picked
 up without a restart; restart the node to apply a change immediately.
-Run `./worker start --log.level debug` once to confirm the file was read: the log shows
+Run `./worker-storage start --log.level debug` once to confirm the file was read: the log shows
 `Fetched URLs from source` with the file path and `count`, followed by `Coord is trusted` for each
 entry.
 
 ### 3. Run the node
 
 ```shell
-./worker start --identity-dir ./identity/worker
+./worker-storage start --identity-dir ./identity/worker
 ```
 
 Leave it running. On Windows, run it as a Windows Service so it starts at boot.
 
+## Setting up a transcode node
+
+`worker-transcode` sells the machine's compute for video transcoding.
+It holds no pieces, so it is never picked for storing data, and it needs no disk allocation of its
+own beyond room for the files of the tasks it is working on.
+
+### 1. Create its own identity
+
+A transcode node must not reuse a storage node's identity.
+Mint a separate one in a separate directory:
+
+```shell
+./keytool create worker --identity-dir ./identity-transcode --difficulty 36
+```
+
+This writes the identity into `./identity-transcode/worker`.
+The backup and secrecy rules in [Create the node identity](#1-create-the-node-identity) apply to it
+just the same: it is a second wallet, with a mnemonic of its own.
+
+> **Never run `worker-storage` and `worker-transcode` with the same identity.**
+> The coordinator keeps one record per identity, so the two overwrite each other's role and
+> address on every check-in, and the node keeps dropping out of both piece placement and
+> transcode work.
+> Both programs log `coordinator warning: this identity last checked in as ...` while this is
+> happening.
+
+### 2. Write the config
+
+```shell
+./worker-transcode setup --identity-dir ./identity-transcode/worker \
+  --worker.trust.sources /home/aioz/trust.txt
+```
+
+It keeps a configuration directory of its own, separate from the storage node's:
+
+| OS | Configuration directory |
+| --- | --- |
+| Linux | `$XDG_DATA_HOME/aioznode-transcode`, or `~/.local/share/aioznode-transcode` |
+| macOS | `~/Library/Application Support/Aioznode-Transcode` |
+| Windows | `%AppData%\Aioznode-Transcode` |
+
+Trust sources, networking and environment variables work exactly as for a storage node (see
+[Trust sources](#trust-sources)).
+The transcode settings you may want to change in `config.yaml` are:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `worker.transcode.path` | `data` inside the configuration directory | databases, task files and the downloaded ffmpeg |
+| `worker.transcode.allocated-disk-space` | `0`, the free space of the disk | most disk space the node may use under its path |
+| `worker.transcode.max-concurrent-tasks` | `0`, one per four CPUs | most transcode tasks run at once |
+| `worker.transcode.ffmpeg-path` | empty, use the pinned build | an ffmpeg binary to use instead of the one the node downloads |
+| `worker.transcode.ffmpeg-mirror` | empty, the release page | where to download the pinned ffmpeg from; its sha256 is still checked |
+
+On first start the node downloads the ffmpeg build it is pinned to, then runs a short probe to
+measure what it can encode and advertises that to the coordinator.
+If the release page is unreachable from the machine, set `worker.transcode.ffmpeg-mirror` or point
+`worker.transcode.ffmpeg-path` at an ffmpeg you installed yourself.
+
+#### Running storage and transcode on one machine
+
+Both programs default to the same ports (`worker.server.address` `:7777`,
+`worker.server.private-address` `127.0.0.1:7778`), so the second one to start fails with
+`listen tcp :7777: bind: address already in use`.
+Give the transcode node its own ports:
+
+```shell
+./worker-transcode setup --identity-dir ./identity-transcode/worker \
+  --worker.trust.sources /home/aioz/trust.txt \
+  --worker.server.address :7787 \
+  --worker.server.private-address 127.0.0.1:7788
+```
+
+If the machine has a public address and you set `worker.server.have-public-address`, also set the
+transcode node's `worker.contact.external-address` to that port (for example `<public-ip>:7787`)
+and open it in your firewall.
+
+### 3. Run the node
+
+```shell
+./worker-transcode start --identity-dir ./identity-transcode/worker
+```
+
+As with a storage node, leave it running under a service manager so it starts at boot.
+
 ## Usage
+
+Storage and transcode nodes each have their own wallet, so run these commands with the program,
+and the identity, of the node you are asking about.
+The examples use `worker-storage`; replace it with `worker-transcode` for a transcode node.
 
 ### View what the node has earned
 
 ```shell
-./worker balance
+./worker-storage balance
 ```
 
 Add `--json` for the raw response, and `--coord <nodeID>` if your node trusts more than one
@@ -280,12 +393,12 @@ coordinator.
 ### Withdraw rewards
 
 ```shell
-./worker withdraw 0x9A20600a143745404f1AA1C69Bd280f4bD5B4408 --amount 12.5
+./worker-storage withdraw 0x9A20600a143745404f1AA1C69Bd280f4bD5B4408 --amount 12.5
 ```
 
-`--amount` is in **AIOZ**, the same unit `worker balance` reports, so you can withdraw a figure you
+`--amount` is in **AIOZ**, the same unit `balance` reports, so you can withdraw a figure you
 actually saw. Omit it to withdraw everything available. The coordinator records the request and an
-operator sends the funds. Only one request may be pending at a time - `worker balance` shows a
+operator sends the funds. Only one request may be pending at a time - `balance` shows a
 pending one.
 
 Useful flags: `--dry-run` to see what would be requested without requesting it, `-y` to skip the
@@ -317,31 +430,60 @@ skip encryption, or pass `--password-file` to run non-interactively.
 
 ## Automatic updates
 
-`worker-updater` runs alongside the node, polls the AIOZ version control service, and replaces the
-`worker` binary in place when a new release is rolled out to your node.
+`worker-updater` runs alongside a node, polls the AIOZ version control service, and replaces that
+node's binary in place when a new release is rolled out to it.
+One updater manages one worker; `--process-name` says which program sits at `--binary-location`.
 
 ```shell
 ./worker-updater run \
-  --binary-location ./worker \
+  --process-name worker-storage \
+  --binary-location ./worker-storage \
   --identity-dir ./identity/worker \
   --version.server-address https://<versioncontrol-host> \
   --version.check-interval 15m
 ```
 
+For a transcode node, run a second updater with `--process-name worker-transcode`,
+`--binary-location ./worker-transcode` and `--identity-dir ./identity-transcode/worker`.
+`--process-name` defaults to `worker-storage`, and an unknown name is refused rather than guessed,
+so an updater can never install one program over the other.
+
 The updater signs its requests with the node identity, so it needs the same `--identity-dir` the
 node uses.
 
-Rollouts are staged, so a new release does not reach every node at once. Your node updates when the
-rollout cursor reaches it.
+Rollouts are staged, and storage and transcode are rolled out separately, so a new release does not
+reach every node at once. Your node updates when its rollout cursor reaches it.
 
 Notes:
 
-- Because the updater replaces the executable file on disk, the `worker` binary and its directory
+- Because the updater replaces the executable file on disk, the worker binary and its directory
   must be **writable** by the account the updater runs as.
 - The node is stopped and restarted to apply an update. Run it as a Windows Service, a systemd
   unit, or under a supervisor so it comes back automatically.
 - Automatic updating is still **experimental**. If you would rather control upgrades yourself, do
   not run `worker-updater`: download the new zip from this repository and replace the binary.
+
+## Upgrading from the combined worker
+
+Earlier releases shipped one `worker` binary that ran storage and, optionally, transcoding in the
+same process.
+It is replaced by `worker-storage` and `worker-transcode`.
+
+- **Storage**: replace `worker` with `worker-storage` and run the same commands (`setup`, `start`,
+  `balance`, `withdraw`) with the same flags.
+  It reads the same configuration directory, identity and data, so the node keeps its node ID,
+  its pieces and its earnings.
+- **Transcode**: a node that transcoded inside the combined worker stops transcoding once it runs
+  `worker-storage`.
+  To keep offering transcoding, set up `worker-transcode` as in
+  [Setting up a transcode node](#setting-up-a-transcode-node), with a **new** identity.
+  Its disk cap is now `worker.transcode.allocated-disk-space`, which replaces
+  `max-disk-fraction`.
+  Leftover `worker.transcode.*` keys in the storage node's `config.yaml` are ignored; the node logs
+  `Invalid configuration file key` for each and starts normally, so you can delete them at leisure.
+- **Updater**: add `--process-name worker-storage` and point `--binary-location` at the
+  `worker-storage` binary.
+  An updater still passing `--process-name worker` keeps updating the storage node.
 
 ## License
 

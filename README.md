@@ -413,6 +413,16 @@ confirmation prompt.
 Use the difficulty the identity was created with, or add `--nonce <n>` to skip the search.
 The result is the same node ID and wallet as the original.
 
+`keytool create` without `--mnemonic-file` generates a new wallet, so it never reads the phrase
+from standard input on its own.
+To avoid writing the phrase to disk on Linux or macOS, point the flag at standard input:
+
+```shell
+./keytool create worker --identity-dir ./identity --mnemonic-file /dev/stdin --difficulty 36
+```
+
+Type or paste the phrase, then press Ctrl-D.
+
 ### Recover only the wallet key
 
 ```shell
@@ -423,10 +433,35 @@ This restores `priv_key.json` into `./identity/worker` and prints the wallet add
 It does **not** restore the node's CA, so it is not a way to bring a node back: use
 `keytool create` as shown above for that.
 
-The phrase is read from a file or from standard input, never from a command-line argument, so that
-it cannot leak through your shell history or the process list.
-The password that encrypts the printed key armor is prompted for on the terminal; leave it empty to
-skip encryption, or pass `--password-file` to run non-interactively.
+The phrase is read from the file named by `--mnemonic-file` or, when the flag is left out, from
+standard input.
+It is never taken from a command-line argument, so that it cannot leak through your shell history
+or the process list.
+
+Run without the flag at a terminal, `keytool` prints `Reading mnemonic from stdin; finish with
+Ctrl-D.` and waits: type or paste the phrase, then press Ctrl-D (Ctrl-Z then Enter on Windows).
+
+```shell
+./keytool recover worker --identity-dir ./identity
+```
+
+It can also be piped in, for example from a password manager:
+
+```shell
+pass show aioz/worker-mnemonic | ./keytool recover worker --identity-dir ./identity
+```
+
+Leading and trailing whitespace is trimmed; empty input fails with
+`no mnemonic provided: pass --mnemonic-file or pipe it on stdin`.
+
+The password that encrypts the printed key armor is prompted for on the terminal, not read from
+standard input, so a phrase arriving on standard input does not get in its way.
+Leave it empty to skip encryption, or pass `--password-file` to run non-interactively.
+With no terminal at all, as in CI or a container started without `-t`, the password falls back to
+standard input.
+The phrase has already used all of it by then, so the password comes back empty and the key is
+printed **unencrypted**.
+Pass `--password-file` whenever the phrase is piped in without a terminal.
 
 ## Local console
 

@@ -168,6 +168,28 @@ MetaMask lists as the second account, not the first.
 Add `--secrets-out <file>` to also copy the mnemonic into a file created with `0600` permissions.
 Pass `--log.level debug` to see the internal steps.
 
+#### Keeping the private key off disk
+
+Add `--no-priv-key-file` to skip writing `priv_key.json`:
+
+```shell
+./keytool create worker --identity-dir ./identity --difficulty 36 --no-priv-key-file
+```
+
+The certificates and CA files are still written, so the node runs, earns, and can `balance` and
+`withdraw` as usual.
+The wallet key then exists only in the mnemonic printed on standard output, and standard error says
+`Private key NOT written to disk (--no-priv-key-file)`.
+Lose the mnemonic and the wallet is gone with it, so write it down before you close the terminal.
+
+`worker-updater` signs its requests with `priv_key.json` and fails to start without it.
+If you run the updater, either leave this flag off or put the key back later with
+[`keytool recover`](#recover-only-the-wallet-key).
+
+With `--overwrite`, a `priv_key.json` left over from the previous identity is removed, so it cannot
+disagree with the new one.
+`keytool new` and `keytool recover` accept the flag too.
+
 To print the node ID of an existing identity:
 
 ```shell
@@ -432,6 +454,7 @@ Type or paste the phrase, then press Ctrl-D.
 This restores `priv_key.json` into `./identity/worker` and prints the wallet address.
 It does **not** restore the node's CA, so it is not a way to bring a node back: use
 `keytool create` as shown above for that.
+It is the way to add `priv_key.json` to an identity that was created with `--no-priv-key-file`.
 
 The phrase is read from the file named by `--mnemonic-file` or, when the flag is left out, from
 standard input.
@@ -550,6 +573,9 @@ so an updater can never install one program over the other.
 
 The updater signs its requests with the node identity, so it needs the same `--identity-dir` the
 node uses.
+It also needs `priv_key.json` in that directory.
+If the identity was created with `--no-priv-key-file`, restore the file first with
+[`keytool recover`](#recover-only-the-wallet-key).
 
 Rollouts are staged, and storage and transcode are rolled out separately, so a new release does not
 reach every node at once. Your node updates when its rollout cursor reaches it.
